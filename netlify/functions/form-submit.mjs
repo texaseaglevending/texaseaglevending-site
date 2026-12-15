@@ -5,7 +5,7 @@ import { formsStore } from "../lib/forms.mjs";
 import { createHash, randomBytes } from "node:crypto";
 
 const CATEGORIES = ["New Machine Request", "Card Payment Issue", "Refund Request", "Product Suggestion"];
-const FIELDS = ["name", "business", "email", "phone", "contact_by", "ok_to_text", "message", "location", "location_type", "people_on_site", "machine", "issue", "amount_charged", "purchase_date", "purchase_time", "product_category", "product", "on_our_list"];
+const FIELDS = ["name", "business", "email", "phone", "contact_by", "ok_to_text", "message", "address", "location", "location_type", "people_on_site", "hours_on_site", "indoor_power", "machine", "issue", "amount_charged", "purchase_date", "purchase_time", "product_category", "product", "on_our_list"];
 const ALLOWED_ORIGINS = ["https://texaseaglevending.com", "https://www.texaseaglevending.com"];
 
 export default async (req, context) => {

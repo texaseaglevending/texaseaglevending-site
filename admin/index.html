@@ -254,7 +254,7 @@ td.l,th.l{text-align:left}
 
   // ---------- Customer messages (website forms) ----------
   const CAT_SHORT = { 'Refund Request': 'Problem with a purchase', 'Card Payment Issue': 'Card payment issue', 'New Machine Request': 'New machine request', 'Product Suggestion': 'Product suggestion' };
-  const FIELD_LABELS = { name: 'Name', business: 'Business', email: 'Email', phone: 'Phone', contact_by: 'Contact by', ok_to_text: 'OK to text', location: 'Location', location_type: 'Location type', people_on_site: 'People on site', machine: 'Machine', issue: 'Issue', amount_charged: 'Amount charged', purchase_date: 'Purchase date', purchase_time: 'Purchase time', product_category: 'Category', product: 'Product', on_our_list: 'On our list', message: 'Message' };
+  const FIELD_LABELS = { name: 'Name', business: 'Business', email: 'Email', phone: 'Phone', contact_by: 'Contact by', ok_to_text: 'OK to text', address: 'Street address', location: 'Location', location_type: 'Location type', people_on_site: 'People on site', hours_on_site: 'Hours on site', indoor_power: 'Indoor spot with power', machine: 'Machine', issue: 'Issue', amount_charged: 'Amount charged', purchase_date: 'Purchase date', purchase_time: 'Purchase time', product_category: 'Category', product: 'Product', on_our_list: 'On our list', message: 'Message' };
   const gmailLink = f => 'https://mail.google.com/mail/u/?authuser=texaseaglevending@gmail.com#search/' + encodeURIComponent('subject:"' + (f.subject || '') + '"');
   // Unread = sent after this browser last opened the Messages view (kept in this browser only).
   let seenAt = 0; try { seenAt = Number(localStorage.getItem('tev-msg-seen')) || 0; } catch (e) {}
