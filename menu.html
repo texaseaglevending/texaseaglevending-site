@@ -188,6 +188,8 @@ html{scroll-behavior:smooth}
 .cat ul{list-style:none;margin:0;padding:0}
 .cat li{padding:6px 0;border-top:1px solid #EEEEEE;font-size:16px}
 .cat li:first-child{border-top:0}
+.cat li.is-new{display:flex;align-items:center;gap:8px;font-weight:600}
+.badge-new{font-size:11px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;color:#fff;background:var(--gold);border-radius:999px;padding:2px 8px;line-height:1.5}
 .menu-note{color:var(--muted);font-size:15px;padding-block:8px 36px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .menu-note a{color:var(--gold-ink);font-weight:700}
 .machines{background:var(--mist)}
@@ -269,7 +271,7 @@ html{scroll-behavior:smooth}
     var loc=data.locations[cur];
     (loc.categories||[]).forEach(function(c){
       var card=el('div','cat'); card.appendChild(el('h2',null,c.title));
-      var ul=el('ul'); c.items.forEach(function(n){ul.appendChild(el('li',null,n));}); card.appendChild(ul); cats.appendChild(card);
+      var fresh=c.newItems||[]; var ul=el('ul'); c.items.forEach(function(n){ var li=el('li',fresh.indexOf(n)>=0?'is-new':null); li.appendChild(document.createTextNode(n)); if(fresh.indexOf(n)>=0){ li.appendChild(el('span','badge-new','New')); } ul.appendChild(li);}); card.appendChild(ul); cats.appendChild(card);
     });
   }
   document.querySelectorAll('.loc button').forEach(function(b){

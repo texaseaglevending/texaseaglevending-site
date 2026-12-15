@@ -1,6 +1,7 @@
 // Public menu: clean display names and categories for haha product ids.
 // haha's shared catalog names are often messy or the wrong flavor, so the menu lists brands/products, not flavors.
-// A stocked product that isn't mapped here still shows, under "New arrivals", with a lightly cleaned haha name.
+// A third value is the date the product joined the lineup: the menu marks it "New" for NEW_DAYS after that date.
+// A stocked product that isn't mapped here still shows (with a lightly cleaned haha name) under Everyday essentials, marked New.
 
 export const CATEGORIES = [
   ["energy", "Energy drinks"],
@@ -18,8 +19,9 @@ export const CATEGORIES = [
   ["care", "Personal care"],
   ["gum", "Gum & mints"],
   ["more", "Everyday essentials"],
-  ["new", "New arrivals"],
 ];
+
+export const NEW_DAYS = 60;
 
 export const MENU_MAP = {
   // Energy drinks
@@ -167,6 +169,33 @@ export const MENU_MAP = {
   "A2025052800025": ["Mentos", "gum"],
   "A2025060100029": ["Mentos", "gum"],
   "A2026081700092": ["Altoids", "gum"],
+  // Added Nov-Dec 2026 (new energy line, Dec 14 run)
+  "A2026011300067": ["Ghost Energy", "energy"],
+  "A2026042300095": ["Celsius Sparkling Vibe", "energy", "2026-12-14"],
+  "A2024052300019": ["Celsius Sparkling Vibe", "energy", "2026-12-14"],
+  "A2025021300043": ["Celsius Sparkling Vibe", "energy", "2026-12-14"],
+  "A2025042100013": ["Reese's Peanut Butter Cups", "candy", "2026-12-14"],
+  "A2024011600083": ["Corn Nuts", "salty", "2026-12-14"],
+  "A2025032400018": ["Zapp's Potato Chips", "salty"],
+  "A2026090400119": ["Clif Builders Protein Bar", "bars"],
+  "A2025060800019": ["Clif Builders Protein Bar", "bars"],
+  "A2026010900003": ["RXBAR Protein Bites", "bars", "2026-11-23"],
+  "A2025031300001": ["Nature Valley Biscuits", "bars", "2026-11-23"],
+  "A2026031400085": ["Honey Stinger Waffle", "bars", "2026-11-18"],
+  "A2026020700062": ["5-hour Energy", "focus"],
+  "A2026081300008": ["Honey Stinger Energy Gel", "focus", "2026-11-18"],
+  "A2025112900015": ["Honey Stinger Energy Gel", "focus", "2026-11-18"],
+  "A2026100100001": ["Deckiez Caffeine Pouches", "focus", "2026-11-18"],
+  "A2026050600069": ["Deckiez Caffeine Pouches", "focus", "2026-11-18"],
+  "A2026111800062": ["Nectr Energy Pouches", "focus", "2026-11-18"],
+  "A2026111800063": ["Nectr Energy Pouches", "focus", "2026-11-18"],
+  "A2026111800061": ["Zippix Caffeine Toothpicks", "focus", "2026-11-18"],
+  "A2026111800060": ["Zippix Caffeine Toothpicks", "focus", "2026-11-18"],
+  "A2026092500131": ["Degree Deodorant (travel size)", "care", "2026-11-18"],
+  "A2026092600001": ["Degree Deodorant (travel size)", "care", "2026-11-18"],
+  "A2026111800056": ["Neuro Energy & Focus Gum", "gum", "2026-11-18"],
+  "A2026111800057": ["Rev Energy Gum", "gum", "2026-11-18"],
+  "A2026111800058": ["Rev Energy Gum", "gum", "2026-11-18"],
   // Everyday essentials
   "A2025081000011": ["BIC Lighter", "more"],
   "A2025092600014": ["Earbuds (USB-C)", "more"],
