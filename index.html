@@ -230,6 +230,7 @@ html{scroll-behavior:smooth}
           <div class="eyebrow">For businesses</div>
           <h2>Request a free consultation</h2>
           <p class="sub">Tell us about your location. We’ll be in touch soon to schedule a site visit for a free, no-obligation consultation.</p>
+          <p class="sub">We place, stock and service machines at your location. We don’t sell machines.</p>
           <div class="fwrap">
             <form id="lead" class="tevform" data-category="New Machine Request" method="POST" novalidate>
               <input type="hidden" name="category" value="New Machine Request">
@@ -269,8 +270,25 @@ html{scroll-behavior:smooth}
                   </select>
                 </label>
               </div>
-              <label for="f-city">City or address<input id="f-city" name="location" autocomplete="address-level2" required></label>
-              <label for="f-msg">Anything else? <span class="opt">(optional)</span><textarea id="f-msg" name="message" placeholder="Hours, where a machine could go, products your people want"></textarea></label>
+              <div class="row2">
+                <label for="f-addr">Street address<input id="f-addr" name="address" autocomplete="street-address" required></label>
+                <label for="f-city">City<input id="f-city" name="location" autocomplete="address-level2" required></label>
+              </div>
+              <div class="row2">
+                <label for="f-hours">Hours people are on site
+                  <select id="f-hours" name="hours_on_site" required>
+                    <option value="">Choose one</option>
+                    <option>One shift (daytime)</option><option>Two shifts</option><option>24/7</option><option>Varies</option>
+                  </select>
+                </label>
+                <label for="f-power">Indoor spot with an outlet?
+                  <select id="f-power" name="indoor_power" required>
+                    <option value="">Choose one</option>
+                    <option>Yes</option><option>Not sure</option><option>No</option>
+                  </select>
+                </label>
+              </div>
+              <label for="f-msg">Anything else? <span class="opt">(optional)</span><textarea id="f-msg" name="message" placeholder="Where a machine could go, products your people want"></textarea></label>
               <button class="btn" type="submit" style="width:100%">Send request</button>
               <p class="form-note fstatus" role="status" aria-live="polite"></p>
             </form>
