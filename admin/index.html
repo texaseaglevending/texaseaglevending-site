@@ -304,7 +304,6 @@ td.l,th.l{text-align:left}
     const key = state.sellers === 'units' ? 'u' : 'r';
     const topList = rows.filter(x => x.u > 0).sort((a, b) => b[key] - a[key] || b.u - a.u).slice(0, 10);
     const sellTable = list => '<table><thead><tr><th>Product</th><th>Units</th><th>Sales</th></tr></thead><tbody>' + (list.length ? list.map(x => `<tr><td>${pLink(x.pid)}</td><td>${int(x.u)}</td><td>${money(x.r)}</td></tr>`).join('') : '<tr><td colspan="3" class="muted">No sales in this period</td></tr>') + '</tbody></table>';
-    const lt = (latest || []).filter(x => !ids || ids.includes(x.m)).slice(0, 15);
     const pr = profitRange(P.a, P.b, ids), prp = profitRange(P.pa, P.pb, ids);
     const profRows = Object.entries(pr.byP).map(([pid, v]) => ({ pid, ...v })).sort((a, b) => b.profit - a.profit);
     const profShown = state.allProfit ? profRows : profRows.slice(0, 15);
@@ -337,12 +336,31 @@ td.l,th.l{text-align:left}
         <div class="scroll"><table><thead><tr><th>Machine</th><th>Sales</th><th>Orders</th><th>Items</th><th>Avg order</th><th>vs ${esc(P.vs)}</th></tr></thead><tbody>${mt}</tbody></table></div>
       </section>
       <section class="card">
-        <div class="head"><h2>Latest transactions</h2><a class="small" href="${txHref}">All transactions ›</a></div>
-        ${txTable(lt)}
+        <div class="head"><h2>Transactions · ${esc(names[state.period])}</h2><a class="small" href="${txHref}">All transactions ›</a></div>
+        <div id="hometx"><p class="muted">Loading…</p></div>
       </section>
       <p class="muted small">View only. Sales are what customers paid, tax included, minus refunds.</p>`;
     app.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { state.period = b.dataset.p; save(); home(); });
     app.querySelectorAll('[data-loc]').forEach(b => b.onclick = () => { state.loc = b.dataset.loc; save(); home(); });
+    homeTx(P, ids, txHref);
+  }
+
+  // Transactions for the selected period and location (newest first), loaded after the page draws
+  const rangeCache = {};
+  async function homeTx(P, ids, txHref) {
+    const key = P.a + '|' + P.b, want = key + '|' + (state.loc || '');
+    const box = () => document.getElementById('hometx');
+    let list = rangeCache[key];
+    if (!list) {
+      try { list = await get(`range&from=${P.a}&to=${P.b}`); rangeCache[key] = list; }
+      catch (e) { if (box()) box().innerHTML = `<p class="warn">${esc(e.message)}</p>`; return; }
+    }
+    const P2 = periods[state.period]();
+    if (!box() || want !== P2.a + '|' + P2.b + '|' + (state.loc || '')) return; // view changed while loading
+    const rows = list.filter(x => !ids || ids.includes(x.m));
+    box().innerHTML = rows.length
+      ? txTable(rows.slice(0, 15)) + (rows.length > 15 ? `<p class="small muted" style="margin:8px 0 0">Showing the latest 15 of ${int(rows.length)}. <a href="${txHref}">See all ›</a></p>` : '')
+      : '<p class="muted">No transactions in this period.</p>';
   }
 
   // ---------- Restock: haha's current stock per machine (from the saved snapshot, no extra haha calls) ----------
