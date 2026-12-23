@@ -1,6 +1,7 @@
 // Read-only dashboard data feed. Requires the admin Google sign-in.
 // GET /api/dash-data?part=status|snapshot|sales&day=YYYY-MM-DD
 import { storeFor } from "../lib/refresh.mjs";
+import { withMoney } from "../lib/money.mjs";
 import { adminFrom, deny } from "../lib/session.mjs";
 import { getToken, getAll, getOne, MACHINES } from "../lib/haha.mjs";
 import { formsStore } from "../lib/forms.mjs";
@@ -25,7 +26,7 @@ export default async (req, context) => {
       data.push(...list);
       if (data.length >= n) break;
     }
-    data = data.slice(0, n);
+    data = data.slice(0, n).map(withMoney);
   }
   else if (part === "range") {
     // Sales between two dates (max 93 days), optionally for one machine and/or one product.
@@ -41,7 +42,7 @@ export default async (req, context) => {
       if (!(s.paid > 0)) continue;
       if (m && s.m !== m) continue;
       if (p && !(s.items || []).some((i) => i.p === p)) continue;
-      data.push(s);
+      data.push(withMoney(s));
     }
     data.sort((a, b) => (a.at < b.at ? 1 : -1));
   }

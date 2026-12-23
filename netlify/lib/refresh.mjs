@@ -2,6 +2,11 @@
 import { getStore } from "@netlify/blobs";
 import { getToken, getAll, getOne, MACHINES } from "./haha.mjs";
 import { taxType, needsCheck } from "./tax.mjs";
+import { saleMoney } from "./money.mjs";
+
+// Bump when the way daily totals are worked out changes; the next refresh then rebuilds every day from the saved sales.
+const AGG_VERSION = 2;
+const NIGHTLY_DAYS = 35; // the nightly run re-reads this many days to catch refunds and late payments
 
 export const TZ = "America/Chicago";
 export const storeFor = (context) => getStore({ name: "dashboard-" + ((context && context.deploy && context.deploy.context) || "dev"), consistency: "strong" });
@@ -19,6 +24,8 @@ const slimSale = (s) => ({
 // Sales for each local date in [start, end], saved one blob per day: sales/YYYY-MM-DD
 export async function pullSales(store, token, start, end) {
   const list = await getAll("/open/api/v1/sales", token, { start_time: start, end_time: end, sort: "pay_time_asc" }, 200);
+  // A long span with no sales at all means haha had a problem; never overwrite saved days with that.
+  if (!list.length && addDays(start, 7) <= end) throw new Error("haha returned no sales for " + start + " to " + end);
   const byDay = {};
   for (let d = start; d <= end; d = addDays(d, 1)) byDay[d] = [];
   for (const s of list) {
@@ -29,54 +36,71 @@ export async function pullSales(store, token, start, end) {
   const slim = {};
   for (const [day, sales] of Object.entries(byDay)) {
     slim[day] = sales;
-    await store.setJSON("sales/" + day, { day, pulledAt: new Date().toISOString(), sales });
   }
+  const pulledAt = new Date().toISOString();
+  await Promise.all(Object.entries(slim).map(([day, sales]) => store.setJSON("sales/" + day, { day, pulledAt, sales })));
   await updateAgg(store, slim);
   return { days: Object.keys(byDay).length, sales: list.length };
 }
 
-// Money actually kept from one sale: what was paid, minus any refunded items.
-export function saleNet(s) {
-  if (s.refund) return 0;
-  const refunded = (s.items || []).filter((i) => i.refund).reduce((a, i) => a + Number(i.paid || 0), 0);
-  return Math.max(0, Number(s.paid || 0) - refunded);
-}
-
 // Per-day totals by machine and by product, kept in one blob ("agg") so the dashboard loads fast.
 // Each refresh or backfill rewrites only the days it pulled.
-export async function updateAgg(store, salesByDay) {
-  const agg = (await store.get("agg", { type: "json" })) || { days: {} };
-  agg.lastPrice ||= {};
-  for (const [day, sales] of Object.entries(salesByDay)) {
-    const d = { m: {}, p: {} };
-    for (const s of sales) {
-      const net = saleNet(s);
-      if (!(net > 0)) continue;
-      const m = (d.m[s.m] ||= { o: 0, r: 0, u: 0 });
-      m.o += 1; m.r += net;
-      const paidItems = (s.items || []).filter((i) => !i.refund);
-      const listed = paidItems.reduce((a, i) => a + Number(i.paid || 0), 0) || 1;
-      for (const it of paidItems) {
-        const q = Number(it.q || 0);
-        const lp = (agg.lastPrice[it.p] ||= {});
-        if (!lp[s.m] || lp[s.m].at < s.at) lp[s.m] = { price: Number(it.price), at: s.at };
-        m.u += q;
-        const p = ((d.p[it.p] ||= {})[s.m] ||= { u: 0, r: 0, f: 0 });
-        const share = Number(it.paid || 0) / listed;
-        p.u += q;
-        p.r += net * share;
-        p.f = (p.f || 0) + 0.05 * share; // this item's part of haha's $0.05 per-order fee
-      }
+//   m[machine]: o orders, r sales kept, u items, g charged (haha Grand total), np not collected, rf refunded
+//   p[product][machine]: u items, r sales kept, f share of haha's $0.05 per-order fee
+export function dayTotals(sales, lastPrice = {}) {
+  const d = { m: {}, p: {} };
+  for (const s of sales) {
+    const x = saleMoney(s);
+    if (!(x.charged > 0)) continue;
+    const m = (d.m[s.m] ||= { o: 0, r: 0, u: 0, g: 0, np: 0, rf: 0 });
+    m.g += x.charged; m.np += x.short; m.rf += x.refunded;
+    if (!(x.kept > 0)) continue;
+    m.o += 1; m.r += x.kept;
+    for (const { it, share, kept, sold } of x.lines) {
+      if (!sold) continue;
+      const q = Number(it.q || 0);
+      const lp = (lastPrice[it.p] ||= {});
+      if (!lp[s.m] || lp[s.m].at < s.at) lp[s.m] = { price: Number(it.price), at: s.at };
+      m.u += q;
+      const p = ((d.p[it.p] ||= {})[s.m] ||= { u: 0, r: 0, f: 0 });
+      p.u += q;
+      p.r += kept;
+      p.f += 0.05 * share; // this item's part of haha's $0.05 per-order fee
     }
-    for (const m of Object.values(d.m)) m.r = Math.round(m.r * 100) / 100;
-    for (const byM of Object.values(d.p)) for (const v of Object.values(byM)) { v.r = Math.round(v.r * 100) / 100; v.f = Math.round(v.f * 1000) / 1000; }
-    agg.days[day] = d;
   }
+  const c = (n) => Math.round(n * 100) / 100;
+  for (const m of Object.values(d.m)) for (const k of ["r", "g", "np", "rf"]) m[k] = c(m[k]);
+  for (const byM of Object.values(d.p)) for (const v of Object.values(byM)) { v.r = c(v.r); v.f = Math.round(v.f * 1000) / 1000; }
+  return d;
+}
+
+export async function updateAgg(store, salesByDay) {
+  const agg = (await store.get("agg", { type: "json" })) || { days: {}, v: AGG_VERSION };
+  agg.lastPrice ||= {};
+  if (agg.v !== AGG_VERSION) { await rebuildDays(store, agg, salesByDay); agg.v = AGG_VERSION; }
+  for (const [day, sales] of Object.entries(salesByDay)) agg.days[day] = dayTotals(sales, agg.lastPrice);
   agg.updatedAt = new Date().toISOString();
   await store.setJSON("agg", agg);
 }
 
-export async function refresh(context, { salesDays = 2, catchUp = true } = {}) {
+// Rework every saved day from the stored sales (no haha calls). An order saved on two days, because it was
+// part paid first and settled later, is kept only on its latest day.
+export async function rebuildDays(store, agg, fresh = {}) {
+  const keys = (await store.list({ prefix: "sales/" })).blobs.map((b) => b.key).sort();
+  const days = {};
+  for (let i = 0; i < keys.length; i += 60)
+    await Promise.all(keys.slice(i, i + 60).map(async (k) => { const b = await store.get(k, { type: "json" }); days[k.slice(6)] = b || { sales: [] }; }));
+  for (const [day, sales] of Object.entries(fresh)) days[day] = { ...(days[day] || { day }), sales };
+  const lastDay = {};
+  for (const day of Object.keys(days).sort()) for (const s of days[day].sales || []) lastDay[s.id] = day;
+  for (const day of Object.keys(days).sort()) {
+    const all = days[day].sales || [], keep = all.filter((s) => lastDay[s.id] === day);
+    if (keep.length !== all.length) await store.setJSON("sales/" + day, { ...days[day], sales: keep });
+    agg.days[day] = dayTotals(keep, agg.lastPrice);
+  }
+}
+
+export async function refresh(context, { salesDays = 2, catchUp = true, nightly = false } = {}) {
   const store = storeFor(context);
   const started = new Date().toISOString();
   if (catchUp) {
@@ -88,6 +112,7 @@ export async function refresh(context, { salesDays = 2, catchUp = true } = {}) {
       salesDays = Math.min(62, Math.max(salesDays, gap));
     } else salesDays = Math.max(salesDays, 7);
   }
+  if (nightly) salesDays = Math.max(salesDays, NIGHTLY_DAYS);
   try {
     const token = await getToken();
     const [catalog, inventory] = await Promise.all([getAll("/open/api/v1/products", token), getAll("/open/api/v1/inventory/products", token)]);

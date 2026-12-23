@@ -43,6 +43,8 @@ svg text{fill:var(--muted);font-size:11px}
 @media (prefers-color-scheme:dark){.btn{color:#111316}}
 .link{background:none;border:0;color:var(--accent);font:inherit;cursor:pointer;padding:0}
 .center{max-width:420px;margin:12vh auto;text-align:center}
+.loss{min-width:720px}.loss td:nth-child(2),.loss th:nth-child(2),.loss td:nth-child(3),.loss th:nth-child(3),.loss td:nth-child(4),.loss th:nth-child(4){text-align:left}.loss td:nth-child(2){white-space:normal}.loss td:first-child{white-space:nowrap}
+.flow{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:flex-end}.flow .num{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}.flow .op{font-size:18px;color:var(--muted);padding-bottom:2px}
 .tx{min-width:620px}.tx td,.tx th{white-space:nowrap}.tx td:nth-child(1),.tx th:nth-child(1),.tx td:nth-child(4),.tx th:nth-child(4),.tx td:nth-child(6),.tx th:nth-child(6){text-align:left}.tx tr.sub td{border-top:0}.tx tr.first td{border-top:1px solid var(--line)}.tx td{border-bottom:0}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 .crumbs{font-size:13px}.crumbs a{margin-right:6px}
@@ -121,10 +123,10 @@ td.l,th.l{text-align:left}
 
   // Totals over a date range, limited to a list of machines (or all)
   function sumRange(a, b, ids) {
-    const t = { o: 0, r: 0, u: 0, byM: {}, byP: {} };
+    const t = { o: 0, r: 0, u: 0, g: 0, np: 0, rf: 0, byM: {}, byP: {} };
     for (let d = a; d <= b; d = add(d, 1)) {
       const day = agg.days[d]; if (!day) continue;
-      for (const [mid, v] of Object.entries(day.m)) { if (ids && !ids.includes(mid)) continue; const x = (t.byM[mid] ||= {o:0,r:0,u:0}); x.o += v.o; x.r += v.r; x.u += v.u; t.o += v.o; t.r += v.r; t.u += v.u; }
+      for (const [mid, v] of Object.entries(day.m)) { if (ids && !ids.includes(mid)) continue; const x = (t.byM[mid] ||= {o:0,r:0,u:0}); x.o += v.o; x.r += v.r; x.u += v.u; t.o += v.o; t.r += v.r; t.u += v.u; t.g += v.g ?? v.r; t.np += v.np || 0; t.rf += v.rf || 0; }
       for (const [pid, byM] of Object.entries(day.p)) for (const [mid, v] of Object.entries(byM)) { if (ids && !ids.includes(mid)) continue; const x = (t.byP[pid] ||= {u:0,r:0}); x.u += v.u; x.r += v.r; }
     }
     return t;
@@ -201,17 +203,23 @@ td.l,th.l{text-align:left}
 
   // Compact time for transaction rows: 11/19 9:58p
   const txTime = t => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', {timeZone:TZ, month:'numeric', day:'numeric', hour:'numeric', minute:'2-digit', hour12:true}).formatToParts(new Date(t)).map(x => [x.type, x.value])); return `${p.month}/${p.day} ${p.hour}:${p.minute}${(p.dayPeriod || '').charAt(0).toLowerCase()}`; };
+  // Money kept from an order, and a short tag when that is less than what was charged
+  const kept = x => x.money ? x.money.kept : x.paid;
+  const moneyTag = x => { const m = x.money; if (!m) return x.refund ? ' <span class="tag">refunded</span>' : ''; return (m.short > 0 ? ` <span class="tag">${money(m.short)} not collected</span>` : '') + (m.isRefund ? ` <span class="tag">${m.refundSure ? money(m.refunded) + ' refunded' : 'refund to confirm'}</span>` : ''); };
+  // Orders where TEV kept less than haha's Grand total
+  const lossTable = list => `<div class="scroll"><table class="loss"><thead><tr><th>Date</th><th>Products</th><th>Machine</th><th>What happened</th><th>Charged</th><th>Lost</th><th>Kept</th></tr></thead><tbody>${list.map(x => { const m = x.money; return `<tr><td>${esc(txTime(x.at))}</td><td>${(x.items || []).map(i => (i.q > 1 ? i.q + '× ' : '') + pLink(i.p, i.n)).join(', ')}</td><td>${mLink(x.m)}</td><td>${[m.short > 0 ? 'Partly paid' : '', m.isRefund ? 'Refund' + (m.refundSure ? '' : ' <span class="tag">amount to confirm</span>') : ''].filter(Boolean).join(' + ')}</td><td>${money(m.charged)}</td><td class="warn">−${money(m.short + m.refunded)}</td><td>${money(m.kept)}</td></tr>`; }).join('')}</tbody></table></div>`;
+  const isLoss = x => x.money && (x.money.short > 0 || x.money.isRefund);
   // One line per item: the order's time, total and item count on its first line, then each product and its price. Scrolls sideways on narrow screens.
   const txTable = list => `<div class="scroll"><table class="tx"><thead><tr><th>Date</th><th>Total</th><th>Qty</th><th>Product</th><th>Price</th><th>Machine</th></tr></thead><tbody>${
     list.length ? list.map(x => { const items = x.items || []; const qty = items.reduce((a, i) => a + (i.q || 1), 0);
-      return (items.length ? items : [{}]).map((i, k) => `<tr class="${k ? 'sub' : 'first'}"><td>${k ? '' : esc(txTime(x.at))}</td><td>${k ? '' : money(x.paid) + (x.refund ? ' <span class="tag">refunded</span>' : '')}</td><td>${k ? '' : int(qty)}</td><td>${i.p ? (i.q > 1 ? i.q + '× ' : '') + pLink(i.p, i.n) + (i.refund ? ' <span class="tag">refunded</span>' : '') : '<span class="muted">—</span>'}</td><td>${i.p ? money(Number(i.price)) : ''}</td><td>${k ? '' : mLink(x.m)}</td></tr>`).join(''); }).join('') : '<tr><td colspan="6" class="muted">No sales match</td></tr>'
+      return (items.length ? items : [{}]).map((i, k) => `<tr class="${k ? 'sub' : 'first'}"><td>${k ? '' : esc(txTime(x.at))}</td><td>${k ? '' : money(kept(x)) + moneyTag(x)}</td><td>${k ? '' : int(qty)}</td><td>${i.p ? (i.q > 1 ? i.q + '× ' : '') + pLink(i.p, i.n) + (i.refund ? ' <span class="tag">refunded</span>' : '') : '<span class="muted">—</span>'}</td><td>${i.p ? money(Number(i.price)) : ''}</td><td>${k ? '' : mLink(x.m)}</td></tr>`).join(''); }).join('') : '<tr><td colspan="6" class="muted">No sales match</td></tr>'
   }</tbody></table></div>`;
 
 
   // Month-over-month sales: Round Rock, San Antonio and all machines. Shown at the bottom of every view.
   function monthChart() {
     const months = [...new Set(Object.keys(agg.days).filter(d => d <= today).map(d => d.slice(0, 7)))].sort();
-    const rows = months.map(mo => { let rr = 0, sa = 0; for (const [d, day] of Object.entries(agg.days)) { if (!d.startsWith(mo) || d > today) continue; for (const [mid, v] of Object.entries(day.m)) { if (LOC.RR.includes(mid)) rr += v.r; else sa += v.r; } } return { mo, rr, sa, all: rr + sa }; })
+    const rows = months.map(mo => { let rr = 0, sa = 0, lost = 0; for (const [d, day] of Object.entries(agg.days)) { if (!d.startsWith(mo) || d > today) continue; for (const [mid, v] of Object.entries(day.m)) { lost += (v.np || 0) + (v.rf || 0); if (LOC.RR.includes(mid)) rr += v.r; else sa += v.r; } } return { mo, rr, sa, lost, all: rr + sa }; })
       .filter((r, i, a) => r.all > 0 || i > a.findIndex(x => x.all > 0));
     if (!rows.length) return '';
     for (const r of rows) { const [y, m] = r.mo.split('-').map(Number); const end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); r.pf = profitRange(r.mo + '-01', end > today ? today : end).t.profit; }
@@ -244,6 +252,7 @@ td.l,th.l{text-align:left}
         <tr><td>Round Rock</td>${rows.map(r => `<td>${money0(r.rr)}</td>`).join('')}</tr>
         <tr><td>San Antonio</td>${rows.map(r => `<td>${money0(r.sa)}</td>`).join('')}</tr>
         <tr class="total"><td>All</td>${rows.map(r => `<td>${money0(r.all)}</td>`).join('')}</tr>
+        <tr><td class="muted">Refunds and unpaid (already taken out)</td>${rows.map(r => `<td class="muted">${r.lost ? '−$' + r.lost.toFixed(2) : '—'}</td>`).join('')}</tr>
         <tr><td>Profit before haha monthly fee</td>${rows.map(r => `<td>${money0(r.pf)}</td>`).join('')}</tr>
         <tr><td>haha monthly fee</td>${rows.map(r => `<td>−${money0(svcFor(r.mo))}</td>`).join('')}</tr>
         <tr class="total"><td>Est. profit</td>${rows.map(r => `<td class="${r.pf - svcFor(r.mo) < 0 ? 'warn' : ''}">${money0(r.pf - svcFor(r.mo))}</td>`).join('')}</tr>
@@ -327,6 +336,16 @@ td.l,th.l{text-align:left}
         <div class="card kpi"><div class="lbl">Est. card fees</div><div class="num">${money(fees(cur))}</div><span class="delta muted">5.95% + $0.05 per order</span></div>
         <div class="card kpi"><div class="lbl">Est. profit</div><div class="num">${money(pr.t.profit)}</div>${deltaHtml(pr.t.profit, prp.t.profit, P.vs)}<div class="delta muted">${pct(pr.t.profit, pr.t.r - pr.t.tax)} of sales after tax · before haha's monthly fee</div></div>
       </section>
+      <section class="card" id="losscard">
+        <div class="head"><h2>Refunds and unpaid · ${esc(names[state.period])}</h2><span class="small muted">${cur.g ? ((cur.np + cur.rf) / cur.g * 100).toFixed(1) + '% of what was charged' : ''}</span></div>
+        <div class="flow">
+          <div><div class="small muted">Charged (haha Grand total)</div><div class="num">${money(cur.g)}</div></div><div class="op">−</div>
+          <div><div class="small muted">Not collected</div><div class="num ${cur.np > 0 ? 'warn' : ''}">${money(cur.np)}</div></div><div class="op">−</div>
+          <div><div class="small muted">Refunded</div><div class="num ${cur.rf > 0 ? 'warn' : ''}">${money(cur.rf)}</div></div><div class="op">=</div>
+          <div><div class="small muted">Sales</div><div class="num">${money(cur.r)}</div></div>
+        </div>
+        <div id="homeloss" style="margin-top:10px"></div>
+      </section>
       <section class="card">
         <div class="head"><h2>Daily sales, last 30 days</h2>${legend}</div>
         ${barChart(lastDays(30), ids)}
@@ -339,7 +358,7 @@ td.l,th.l{text-align:left}
         <div class="head"><h2>Transactions · ${esc(names[state.period])}</h2><a class="small" href="${txHref}">All transactions ›</a></div>
         <div id="hometx"><p class="muted">Loading…</p></div>
       </section>
-      <p class="muted small">View only. Sales are what customers paid, tax included, minus refunds.</p>`;
+      <p class="muted small">View only. Sales are the money collected from customers, tax included, minus refunds.</p>`;
     app.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { state.period = b.dataset.p; save(); home(); });
     app.querySelectorAll('[data-loc]').forEach(b => b.onclick = () => { state.loc = b.dataset.loc; save(); home(); });
     homeTx(P, ids, txHref);
@@ -358,6 +377,8 @@ td.l,th.l{text-align:left}
     const P2 = periods[state.period]();
     if (!box() || want !== P2.a + '|' + P2.b + '|' + (state.loc || '')) return; // view changed while loading
     const rows = list.filter(x => !ids || ids.includes(x.m));
+    const losses = rows.filter(isLoss), lossBox = document.getElementById('homeloss');
+    if (lossBox) lossBox.innerHTML = losses.length ? lossTable(losses) : '<p class="muted small" style="margin:0">Every order in this period was paid in full, with no refunds.</p>';
     box().innerHTML = rows.length
       ? txTable(rows.slice(0, 15)) + (rows.length > 15 ? `<p class="small muted" style="margin:8px 0 0">Showing the latest 15 of ${int(rows.length)}. <a href="${txHref}">See all ›</a></p>` : '')
       : '<p class="muted">No transactions in this period.</p>';
@@ -440,7 +461,7 @@ td.l,th.l{text-align:left}
     try { list = await get(`range&from=${from}&to=${to}${m ? '&m=' + m : ''}${p ? '&p=' + encodeURIComponent(p) : ''}`); }
     catch (e) { document.getElementById('res').innerHTML = `<p class="warn">${esc(e.message)}</p>`; return; }
     if (loc && !m) list = list.filter(x => LOC[loc].includes(x.m));
-    const sumPaid = list.reduce((a, x) => a + x.paid, 0);
+    const sumPaid = list.reduce((a, x) => a + kept(x), 0);
     let units = 0, prodPaid = 0;
     if (p) for (const x of list) for (const i of x.items) if (i.p === p && !i.refund) { units += i.q; prodPaid += Number(i.paid || 0); }
     document.getElementById('res').innerHTML = `<div class="head"><h2>${int(list.length)} sales · ${money(sumPaid)}${p ? ` · ${esc(pName(p))}: ${int(units)} sold, ${money(prodPaid)}` : ''}</h2><span class="small muted">${esc(label(from, to))}${loc && !m ? ' · ' + (loc === 'RR' ? 'Round Rock' : 'San Antonio') : ''}</span></div>${txTable(list.slice(0, 500))}${list.length > 500 ? '<p class="small muted">Showing the latest 500. Narrow the dates to see the rest.</p>' : ''}`;
