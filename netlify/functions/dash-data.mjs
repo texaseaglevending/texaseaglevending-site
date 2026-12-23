@@ -71,7 +71,10 @@ export default async (req, context) => {
   else if (part === "forms") {
     const fs = formsStore(context);
     const keys = (await fs.list({ prefix: "sub/" })).blobs.map((b) => b.key).sort().reverse().slice(0, Math.min(500, Number(q.get("n") || 200)));
-    data = (await Promise.all(keys.map((k) => fs.get(k, { type: "json" })))).filter(Boolean);
+    data = (await Promise.all(keys.map(async (k) => {
+      const [f, st] = await Promise.all([fs.get(k, { type: "json" }), fs.get("status/" + k.slice(4), { type: "json" })]);
+      return f && { ...f, status: (st && st.status) || "new", statusAt: (st && st.at) || null };
+    }))).filter(Boolean);
   }
   else if (part === "days") data = (await store.list({ prefix: "sales/" })).blobs.map((b) => b.key.slice(6)).sort();
   else return Response.json({ ok: false, error: "unknown part" }, { status: 400 });

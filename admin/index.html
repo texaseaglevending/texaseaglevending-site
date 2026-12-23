@@ -265,11 +265,20 @@ td.l,th.l{text-align:left}
   const CAT_SHORT = { 'Refund Request': 'Problem with a purchase', 'Card Payment Issue': 'Card payment issue', 'New Machine Request': 'New machine request', 'Product Suggestion': 'Product suggestion' };
   const FIELD_LABELS = { name: 'Name', business: 'Business', email: 'Email', phone: 'Phone', contact_by: 'Contact by', ok_to_text: 'OK to text', address: 'Street address', location: 'Location', location_type: 'Location type', people_on_site: 'People on site', hours_on_site: 'Hours on site', indoor_power: 'Indoor spot with power', machine: 'Machine', issue: 'Issue', amount_charged: 'Amount charged', purchase_date: 'Purchase date', purchase_time: 'Purchase time', product_category: 'Category', product: 'Product', on_our_list: 'On our list', message: 'Message' };
   const gmailLink = f => 'https://mail.google.com/mail/u/?authuser=texaseaglevending@gmail.com#search/' + encodeURIComponent('subject:"' + (f.subject || '') + '"');
-  // Unread = sent after this browser last opened the Messages view (kept in this browser only).
-  let seenAt = 0; try { seenAt = Number(localStorage.getItem('tev-msg-seen')) || 0; } catch (e) {}
-  let visitBase = null;
-  const isUnread = f => Date.parse(f.at) > seenAt;
-  const isNew = f => Date.parse(f.at) > (visitBase ?? seenAt);
+  // Status of each message, saved with the message so it is the same on every device.
+  const STATUS = { new: 'New', followup: 'Following up', won: 'Won', notviable: 'Not viable', done: 'Done' };
+  const statusOf = f => STATUS[f.status] ? f.status : 'new';
+  const isUnread = f => statusOf(f) === 'new', isNew = isUnread;
+  const isOpen = f => ['new', 'followup'].includes(statusOf(f));
+  // Machine requests are leads (won or not viable); everything else just gets done.
+  const statusChoices = f => { const c = f.category === 'New Machine Request' ? ['new', 'followup', 'won', 'notviable'] : ['new', 'followup', 'done', 'notviable']; return c.includes(statusOf(f)) ? c : [...c, statusOf(f)]; };
+  const statusLabel = (f, k) => k === 'notviable' && f.category !== 'New Machine Request' ? 'Ignore' : STATUS[k];
+  async function setStatus(id, status) {
+    const f = forms.find(x => x.id === id); if (!f || statusOf(f) === status) return;
+    const was = f.status; f.status = status; route({ keep: true });
+    try { const r = await fetch('/api/message-status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, status }) }).then(r => r.json()); if (!r.ok) throw new Error(r.error); }
+    catch (e) { f.status = was; route({ keep: true }); const m = document.getElementById('msgerr'); if (m) m.textContent = 'That status did not save. Try again, or sign in again.'; }
+  }
   const formCard = f => {
     const x = f.fields || {};
     const who = x.business || x.name || (f.category === 'Product Suggestion' ? (x.product || 'Suggestion') : 'Website visitor');
@@ -277,7 +286,8 @@ td.l,th.l{text-align:left}
     return `<div style="padding:12px 0;border-bottom:1px solid var(--line)">
       <div class="head" style="margin:0 0 4px"><div><b>${esc(CAT_SHORT[f.category] || f.category)}</b> · ${esc(who)} ${isNew(f) ? '<span class="tag warn">new</span>' : ''}</div><span class="small muted">${esc(fmtTime(f.at))} · <a href="${gmailLink(f)}" target="_blank" rel="noopener">Open in Gmail</a></span></div>
       ${x.message ? `<div style="white-space:pre-wrap;margin:4px 0">${esc(x.message)}</div>` : ''}
-      <div class="small">${details}</div></div>`;
+      <div class="small">${details}</div>
+      <div class="seg" role="group" aria-label="Status" style="margin-top:8px;flex-wrap:wrap">${statusChoices(f).map(k => `<button data-st="${k}" data-id="${esc(f.id)}" aria-pressed="${statusOf(f) === k}">${statusLabel(f, k)}</button>`).join('')}</div></div>`;
   };
   function messagesPanel() {
     const recent = forms.filter(f => Date.now() - Date.parse(f.at) < 30 * 864e5);
@@ -286,15 +296,21 @@ td.l,th.l{text-align:left}
       ${recent.length ? recent.slice(0, 5).map(formCard).join('') : '<p class="muted small" style="margin:0">No website form messages in the last 30 days. New ones show here the moment they are sent.</p>'}</section>`;
   }
   function messages(q) {
-    if (visitBase === null) { visitBase = seenAt; seenAt = Date.now(); try { localStorage.setItem('tev-msg-seen', String(seenAt)); } catch (e) {} }
-    const cat = q.get('cat') || '';
-    const list = forms.filter(f => !cat || f.category === cat);
+    const cat = q.get('cat') || '', view = q.get('view') || 'open';
+    const inCat = forms.filter(f => !cat || f.category === cat);
+    const views = { open: ['Open', isOpen], closed: ['Closed', f => !isOpen(f)], all: ['All', () => true] };
+    const list = inCat.filter((views[view] || views.open)[1]);
+    const go = (v, c) => { const u = new URLSearchParams(); if (v !== 'open') u.set('view', v); if (c) u.set('cat', c); const t = u.toString(); location.hash = '#/messages' + (t ? '?' + t : ''); };
     app.innerHTML = header('Customer messages') + `
       <div class="head" style="margin:0"><h2 style="margin:0;font-size:18px">Customer messages</h2>
-        <div class="seg">${['', ...Object.keys(CAT_SHORT)].map(c => `<button data-c="${esc(c)}" aria-pressed="${cat === c}">${esc(c ? CAT_SHORT[c] : 'All')}</button>`).join('')}</div></div>
-      <section class="card">${list.length ? list.map(formCard).join('') : '<p class="muted">No messages.</p>'}</section>
-      <p class="small muted">Copies of the website forms. The original email is in Gmail under Texas Eagle Admin. Messages are shown as plain text and never acted on automatically.</p>`;
-    app.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { location.hash = '#/messages' + (b.dataset.c ? '?cat=' + encodeURIComponent(b.dataset.c) : ''); });
+        <div class="tabs" role="group" aria-label="Show">${Object.entries(views).map(([k, [t, fn]]) => `<button data-v="${k}" aria-pressed="${view === k}">${t} (${inCat.filter(fn).length})</button>`).join('')}</div></div>
+      <div class="seg" role="group" aria-label="Type" style="flex-wrap:wrap">${['', ...Object.keys(CAT_SHORT)].map(c => `<button data-c="${esc(c)}" aria-pressed="${cat === c}">${esc(c ? CAT_SHORT[c] : 'All types')}</button>`).join('')}</div>
+      <p class="small warn" id="msgerr" role="alert" style="margin:0"></p>
+      <section class="card">${list.length ? list.map(formCard).join('') : `<p class="muted" style="margin:0">${view === 'open' ? 'Nothing open. New website messages show here as soon as they are sent.' : 'No messages.'}</p>`}</section>
+      <p class="small muted">Copies of the website forms. The original email is in Gmail under Texas Eagle Admin. Setting a status only changes this page: nothing is sent, and nothing is deleted.</p>`;
+    app.querySelectorAll('[data-v]').forEach(b => b.onclick = () => go(b.dataset.v, cat));
+    app.querySelectorAll('[data-st]').forEach(b => b.onclick = () => setStatus(b.dataset.id, b.dataset.st));
+    app.querySelectorAll('[data-c]').forEach(b => b.onclick = () => go(view, b.dataset.c));
   }
 
   // ---------- Home ----------
@@ -564,7 +580,6 @@ td.l,th.l{text-align:left}
     const q = new URLSearchParams(qs || '');
     const y = window.scrollY;
     if (!(opts && opts.keep)) window.scrollTo(0, 0);
-    if (path !== '/messages') visitBase = null;
     const view = path === '/total' ? total : path === '/tx' ? () => tx(q) : path === '/restocks' ? () => restocks(q) : path === '/messages' ? () => messages(q) : path === '/stock' ? stockView : path.startsWith('/product/') ? () => product(decodeURIComponent(path.slice(9))) : path.startsWith('/machine/') ? () => machine(path.slice(9)) : home;
     const done = view();
     const rb = document.getElementById('refreshBtn'); if (rb) rb.onclick = () => refreshNow(true);
