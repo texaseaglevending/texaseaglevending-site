@@ -43,6 +43,7 @@ svg text{fill:var(--muted);font-size:11px}
 @media (prefers-color-scheme:dark){.btn{color:#111316}}
 .link{background:none;border:0;color:var(--accent);font:inherit;cursor:pointer;padding:0}
 .center{max-width:420px;margin:12vh auto;text-align:center}
+.al th:nth-child(2),.al td:nth-child(2){text-align:left}
 .loss{min-width:720px}.loss td:nth-child(2),.loss th:nth-child(2),.loss td:nth-child(3),.loss th:nth-child(3),.loss td:nth-child(4),.loss th:nth-child(4){text-align:left}.loss td:nth-child(2){white-space:normal}.loss td:first-child{white-space:nowrap}
 .flow{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:flex-end}.flow .num{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}.flow .op{font-size:18px;color:var(--muted);padding-bottom:2px}
 .tx{min-width:620px}.tx td,.tx th{white-space:nowrap}.tx td:nth-child(1),.tx th:nth-child(1),.tx td:nth-child(4),.tx th:nth-child(4),.tx td:nth-child(6),.tx th:nth-child(6){text-align:left}.tx tr.sub td{border-top:0}.tx tr.first td{border-top:1px solid var(--line)}.tx td{border-bottom:0}
@@ -59,6 +60,8 @@ td.l,th.l{text-align:left}
 </style>
 </head>
 <body>
+<!-- Netlify emails this form to the TEV inbox. Only the hourly machine check fills it in; it is never shown. -->
+<form name="machine-alert" method="POST" data-netlify="true" hidden><input type="hidden" name="subject" data-remove-prefix value=""><textarea name="message"></textarea></form>
 <div class="wrap" id="app"><div class="center card"><p class="muted">Checking sign-in…</p></div></div>
 <script>
 (async function(){
@@ -165,14 +168,15 @@ td.l,th.l{text-align:left}
   const save = () => { try { localStorage.setItem('tev-dash', JSON.stringify(state)); } catch (e) {} };
 
   const whenOf = () => status && status.finishedAt ? new Date(status.finishedAt).toLocaleString('en-US', {timeZone:TZ, month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}) : 'not yet';
-  const curView = () => { const p = (location.hash.replace(/^#/, '') || '/').split('?')[0]; return p === '/stock' ? 'stock' : p === '/messages' ? 'messages' : 'sales'; };
+  const curView = () => { const p = (location.hash.replace(/^#/, '') || '/').split('?')[0]; return p === '/stock' ? 'stock' : p === '/messages' ? 'messages' : p === '/alerts' ? 'alerts' : 'sales'; };
   const header = crumbs => `
     <header>
       <div><h1><a href="#/" style="color:inherit">Texas Eagle Vending</a></h1><div class="muted small">${updating ? 'Updating from haha…' : 'Data as of ' + esc(whenOf())}${status && !status.ok ? ' <span class="warn">— last refresh failed</span>' : ''} · ${updating ? '' : '<button class="link small" id="refreshBtn">Refresh now</button> · '}updates when opened if older than 10 min, plus a nightly backup</div></div>
       <div style="display:flex;gap:12px;align-items:center"><span class="muted small">${esc(s.email)}</span><form method="post" action="/api/auth/logout" style="margin:0"><button class="link">Sign out</button></form></div>
     </header>
     <div class="status muted">${online ? [...online].sort((a, b) => ['B101219','B111755','B101231','B111750'].indexOf(a.id) - ['B101219','B111755','B101231','B111750'].indexOf(b.id)).map(o => `<span title="${o.online === false ? 'Not connected to haha right now' : o.online ? 'Connected to haha' : 'Status unknown'}"><span class="dot" style="background:${o.online === false ? 'var(--bad)' : o.online ? 'var(--good)' : 'var(--line)'}"></span>${mLink(o.id)} ${o.online === false ? '<b class="warn">offline</b>' : o.online ? 'online' : '?'}</span>`).join('') : 'Checking machines…'}</div>
-    <nav class="tabs" role="group" aria-label="View">${[['#/', 'Sales', 'sales'], ['#/stock', 'Restock', 'stock'], ['#/messages', 'Messages', 'messages']].map(([h, t, k]) => { const n = k === 'messages' ? forms.filter(isUnread).length : 0; return `<a class="tab" href="${h}" aria-current="${curView() === k ? 'page' : 'false'}">${k === 'messages' ? `<span class="dot" style="background:${n ? 'var(--bar)' : 'var(--line)'}" title="${n ? n + ' unread' : 'No unread messages'}"></span>` : ''}${esc(t)}${n ? ' (' + n + ' new)' : ''}</a>`; }).join('')}</nav>
+    <nav class="tabs" role="group" aria-label="View">${[['#/', 'Sales', 'sales'], ['#/stock', 'Restock', 'stock'], ['#/messages', 'Messages', 'messages'], ['#/alerts', 'Alerts', 'alerts']].map(([h, t, k]) => { const n = k === 'messages' ? forms.filter(isUnread).length : 0; return `<a class="tab" href="${h}" aria-current="${curView() === k ? 'page' : 'false'}">${k === 'messages' ? `<span class="dot" style="background:${n ? 'var(--bar)' : 'var(--line)'}" title="${n ? n + ' unread' : 'No unread messages'}"></span>` : ''}${esc(t)}${n ? ' (' + n + ' new)' : ''}</a>`; }).join('')}</nav>
+    ${curView() !== 'alerts' ? downBanner() : ''}
     ${crumbs ? `<div class="crumbs"><a href="#/">Home</a> › ${crumbs}</div>` : ''}`;
 
   // Stacked bar chart of daily sales (RR dark, SA light) for a list of days
@@ -313,6 +317,55 @@ td.l,th.l{text-align:left}
     app.querySelectorAll('[data-c]').forEach(b => b.onclick = () => go(view, b.dataset.c));
   }
 
+  // ---------- Alerts: machines that have gone quiet ----------
+  let watch = null;
+  const loadWatch = () => fetch('/api/alerts', { cache: 'no-store' }).then(r => r.json()).then(j => { if (!j.ok) throw new Error(j.error); watch = j.data; });
+  loadWatch().then(() => { if (curView() !== 'alerts' && downBanner()) route({ keep: true }); }).catch(() => {});
+  const keyName = k => k === 'all' ? 'All 4 machines' : mName(k);
+  const LOCS = { all: 'Both clubs', RR: 'Round Rock', SA: 'San Antonio' };
+  const dur = h => h == null ? '—' : h >= 72 ? (h / 24).toFixed(1) + ' days' : h.toFixed(1) + ' hrs';
+  const downList = () => { const d = (watch ? watch.checks : []).filter(c => c.down); return d.some(c => c.key === 'all') ? d.filter(c => c.key === 'all') : d; };
+  const downBanner = () => { const d = downList(); if (watch && !d.length && watch.fails >= 3) return '<a class="card" href="#/alerts" style="display:block;border-color:var(--bad);color:inherit;text-decoration:none"><b class="warn">The machine check can\'t read haha right now.</b> The last ' + watch.fails + ' hourly checks failed, so an outage could be missed.</a>'; return d.length ? `<a class="card" href="#/alerts" style="display:block;border-color:var(--bad);color:inherit;text-decoration:none"><b class="warn">${d.map(c => esc(keyName(c.key))).join(', ')} may be down.</b> ${d.map(c => 'No paid sale for ' + dur(c.quiet)).join('; ')}. <span style="color:var(--accent)">See alerts ›</span></a>` : ''; };
+  const post = b => fetch('/api/alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json()).then(j => { if (!j.ok) throw new Error(j.error || 'did not save'); return j; });
+  async function alertsView() {
+    app.innerHTML = header('Alerts') + '<section class="card"><p class="muted" style="margin:0">Loading…</p></section>';
+    try { await loadWatch(); } catch (e) { if (curView() === 'alerts') app.innerHTML = header('Alerts') + `<section class="card"><p class="warn" style="margin:0">Alerts did not load: ${esc(e.message)}</p></section>`; return; }
+    if (curView() === 'alerts') drawAlerts('');
+  }
+  function drawAlerts(msg) {
+    const w = watch, now = Date.now();
+    const tag = c => c.closedNow ? '<span class="tag">closed</span>' : c.down ? '<span class="tag warn">may be down</span>' : '<span class="tag">OK</span>';
+    const late = !w.lastOk || now - w.lastOk > 3 * 36e5;
+    app.innerHTML = header('Alerts') + `
+      <p id="amsg" role="alert" class="small" style="margin:0">${esc(msg)}</p>
+      <section class="card"><div class="head"><h2>Machine check</h2><span class="small ${late && w.lastOk ? 'warn' : 'muted'}">${w.lastOk ? 'Last hourly check ' + esc(fmtTime(w.lastOk)) : 'The first hourly check has not run yet'}</span></div>
+        <div class="scroll"><table class="al"><thead><tr><th>Machine</th><th>Status</th><th>Last paid sale</th><th>Quiet for</th><th>Flag after</th></tr></thead><tbody>
+        ${w.checks.map(c => `<tr class="${c.key === 'all' ? 'total' : ''}"><td>${esc(keyName(c.key))}</td><td>${tag(c)}</td><td>${c.last ? esc(fmtTime(c.last)) : '—'}</td><td class="${c.down ? 'warn' : ''}">${dur(c.quiet)}</td><td>${c.limit ? dur(c.limit) : '—'}</td></tr>`).join('')}</tbody></table></div>
+        <p class="small muted" style="margin:8px 0 0">Each machine's limit is its longest normal gap in the past 30 days. Based only on paid sales, never on haha's online status. Closed hours are left out.</p></section>
+      <section class="card"><div class="head"><h2>Email</h2><button class="link small" id="test">Send a test email</button></div>
+        <p style="margin:0">One email to the TEV Gmail inbox when all 4 machines have no sale for 17 hours, and one when sales are back. A single quiet machine is only flagged here and on the Sales page.</p></section>
+      <section class="card"><h2>Closures</h2>
+        <p class="small muted" style="margin:0 0 10px">Add holidays or days a club is closed. Those hours don't count.</p>
+        <form class="filters" id="cl"><label>Club<select name="loc">${Object.entries(LOCS).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
+          <label>Closes<input type="datetime-local" name="from" required></label><label>Reopens<input type="datetime-local" name="to" required></label>
+          <label>Note<input name="note" maxlength="60" placeholder="Christmas"></label><button class="btn" type="submit">Add closure</button></form>
+        <div style="margin-top:12px">${w.closures.length ? w.closures.map(c => `<div class="head" style="margin:0 0 6px"><span>${esc(fmtTime(c.from))} – ${esc(fmtTime(c.to))} · ${esc(LOCS[c.loc])}${c.note ? ' · ' + esc(c.note) : ''}</span><button class="link small" data-rmc="${esc(c.id)}">Remove</button></div>`).join('') : '<p class="muted small" style="margin:0">None added.</p>'}</div></section>
+      <section class="card"><h2>Past quiet stretches</h2>
+        ${w.history.length ? `<div class="scroll"><table class="al"><thead><tr><th>Machine</th><th>Last sale before</th><th>Sales resumed</th><th>Quiet for</th><th>Was it really down?</th></tr></thead><tbody>${w.history.map(h => `<tr><td>${esc(keyName(h.key))}</td><td>${esc(fmtTime(h.from))}</td><td>${esc(fmtTime(h.to))}</td><td>${dur((h.to - h.from) / 36e5)}</td><td><span class="seg" style="justify-content:flex-end"><button data-mk="${esc(h.id)}" data-real="1" aria-pressed="${h.real}">Yes</button><button data-mk="${esc(h.id)}" data-real="" aria-pressed="${!h.real}">No, just slow</button></span></td></tr>`).join('')}</tbody></table></div>
+        <p class="small muted" style="margin:8px 0 0">"Yes" keeps that stretch from counting as a normal gap. "No, just slow" lets it raise the machine's limit for 30 days.</p>` : '<p class="muted small" style="margin:0">None yet.</p>'}</section>`;
+    const run = (fn, okMsg) => async e => { const b = e.currentTarget; b.disabled = true; try { const m = await fn(b); await loadWatch(); drawAlerts(m || okMsg || ''); } catch (err) { b.disabled = false; const el = document.getElementById('amsg'); el.textContent = err.message; el.className = 'small warn'; el.scrollIntoView({ block: 'center' }); } };
+    document.getElementById('test').onclick = run(async () => { const r = await post({ action: 'test' }); if (!r.sent) throw new Error('Netlify did not accept the test email. The form may need to be turned on in Netlify.'); return 'Test email sent. Check the TEV Gmail inbox in a minute or two.'; });
+    app.querySelectorAll('[data-rmc]').forEach(b => b.onclick = run(x => post({ action: 'removeClosure', id: x.dataset.rmc }).then(() => 'Closure removed.')));
+    app.querySelectorAll('[data-mk]').forEach(b => b.onclick = run(x => post({ action: 'mark', id: x.dataset.mk, real: !!x.dataset.real }).then(() => 'Saved.')));
+    document.getElementById('cl').onsubmit = async e => {
+      e.preventDefault(); const f = new FormData(e.target), el = document.getElementById('amsg');
+      try { await post({ action: 'addClosure', loc: f.get('loc'), note: f.get('note'), from: chicago(f.get('from')), to: chicago(f.get('to')) }); await loadWatch(); drawAlerts('Closure added.'); }
+      catch (err) { el.textContent = 'Not added: ' + err.message; el.className = 'small warn'; }
+    };
+  }
+  // A typed date and time is always Central time, whatever the device is set to.
+  const chicago = v => { const g = Date.parse(v + ':00Z'); const shown = t => Date.parse(new Date(t).toLocaleString('sv-SE', { timeZone: TZ }).replace(' ', 'T') + 'Z'); let t = g + (g - shown(g)); return t + (g - shown(t)); };
+
   // ---------- Home ----------
   function home() {
     const P = periods[state.period]();
@@ -415,13 +468,13 @@ td.l,th.l{text-align:left}
     const st = (snap.stock || {})[id] || {};
     const ord = [...(((snap.order || {})[id]) || [])];
     for (const pid of Object.keys(st)) if (!ord.includes(pid) && st[pid] > 0) ord.push(pid);
-    const tot = ord.reduce((a, pid) => a + (st[pid] || 0), 0);
+    const tot = ord.reduce((a, pid) => a + Math.max(0, st[pid] || 0), 0);
     return `<section class="card"><div class="head"><h2 style="margin:0">${mLink(id)}</h2><span class="small muted">${int(tot)} items</span></div>
-      <table class="stk"><thead><tr><th>Product</th><th>Qty</th></tr></thead><tbody>${ord.length ? ord.map(pid => { const q = st[pid] || 0; return `<tr class="${q ? '' : 'zero'}"><td title="${esc(pName(pid))}">${esc(shortName(pid))}</td><td>${int(q)}</td></tr>`; }).join('') : '<tr><td colspan="2" class="muted">No stock data yet</td></tr>'}</tbody></table></section>`;
+      <table class="stk"><thead><tr><th>Product</th><th>Qty</th></tr></thead><tbody>${ord.length ? ord.map(pid => { const q = st[pid] || 0; return `<tr class="${q > 0 ? '' : 'zero'}"><td title="${esc(pName(pid))}">${esc(shortName(pid))}</td><td>${int(q)}</td></tr>`; }).join('') : '<tr><td colspan="2" class="muted">No stock data yet</td></tr>'}</tbody></table></section>`;
   }
   function stockView() {
     app.innerHTML = header('') + `
-      <div class="muted small">haha's stock count as of ${esc(whenOf())}, in shelf order. Red = 0.</div>
+      <div class="muted small">haha's stock count as of ${esc(whenOf())}, in shelf order. Red = 0 or below. A negative count means haha recorded more sold than it had, often from mixing up products.</div>
       <section class="grid2">${stockCard('B101219')}${stockCard('B101231')}</section>
       <section class="grid2">${stockCard('B111755')}${stockCard('B111750')}</section>`;
   }
@@ -511,7 +564,7 @@ td.l,th.l{text-align:left}
       <section class="card"><div class="head"><h2>Sold per week, last 13 weeks</h2></div><svg viewBox="0 0 ${W} ${H}" width="100%" style="max-height:220px" role="img" aria-label="Units sold per week">${g}</svg></section>
       <section class="card"><div class="head"><h2>By machine</h2>${priceGap ? '<span class="tag warn">Price differs between machines</span>' : ''}</div><div class="scroll"><table>
         <thead><tr><th>Machine</th><th>Stock now</th><th>Slot capacity</th><th>Sold, 90 days</th><th>Sales, 90 days</th><th>Price at last sale</th><th>Last sale</th></tr></thead>
-        <tbody>${byMachine.map(x => `<tr><td>${mLink(x.m.id)}</td><td>${x.stock || (x.cap ? 0 : '<span class="muted">—</span>')}</td><td>${x.cap || '<span class="muted">—</span>'}</td><td>${int(x.u)}</td><td>${money(x.r)}</td><td>${x.lp ? money(x.lp.price) : '<span class="muted">—</span>'}</td><td>${x.lp ? esc(fmtTime(x.lp.at)) : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody>
+        <tbody>${byMachine.map(x => `<tr><td>${mLink(x.m.id)}</td><td>${x.stock > 0 ? x.stock : x.stock < 0 || x.cap ? `<span class="warn">${int(x.stock)}</span>` : '<span class="muted">—</span>'}</td><td>${x.cap || '<span class="muted">—</span>'}</td><td>${int(x.u)}</td><td>${money(x.r)}</td><td>${x.lp ? money(x.lp.price) : '<span class="muted">—</span>'}</td><td>${x.lp ? esc(fmtTime(x.lp.at)) : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody>
       </table></div></section>
       <p><a href="#/tx?from=${add(today, -89)}&to=${today}&p=${encodeURIComponent(id)}">See this product's transactions, last 90 days ›</a></p>`;
   }
@@ -525,19 +578,19 @@ td.l,th.l{text-align:left}
     const pids = [...new Set([...Object.keys(stock), ...Object.keys(cap)])];
     const rows = pids.map(pid => { const q = stock[pid] || 0, c = cap[pid] || 0, s30 = sold[pid] || 0; const perDay = s30 / 30; return { pid, q, c, s30, daysLeft: perDay > 0 ? q / perDay : null }; })
       .sort((a, b) => (a.daysLeft ?? 9999) - (b.daysLeft ?? 9999) || a.q - b.q);
-    const totStock = rows.reduce((a, r) => a + r.q, 0), totCap = rows.reduce((a, r) => a + r.c, 0);
+    const totStock = rows.reduce((a, r) => a + Math.max(0, r.q), 0), totCap = rows.reduce((a, r) => a + r.c, 0);
     const t30 = sumRange(add(today, -29), today, [id]);
     app.innerHTML = header('Machine') + `
       <h2 style="font-size:18px;margin:0">${esc(m.name)} <span class="muted small">${esc(id)}</span></h2>
       <section class="kpis">
         <div class="card kpi"><div class="lbl">Items in machine</div><div class="num">${int(totStock)}</div><span class="delta muted">${totCap ? 'of ' + int(totCap) + ' slot capacity set' : 'slot capacity not set'}</span></div>
         <div class="card kpi"><div class="lbl">Sales, 30 days</div><div class="num">${money(t30.r)}</div><span class="delta muted">${int(t30.o)} orders · ${int(t30.u)} items</span></div>
-        <div class="card kpi"><div class="lbl">Products in machine</div><div class="num">${int(rows.filter(r => r.q > 0).length)}</div><span class="delta muted">${int(rows.filter(r => r.q === 0).length)} empty slots</span></div>
+        <div class="card kpi"><div class="lbl">Products in machine</div><div class="num">${int(rows.filter(r => r.q > 0).length)}</div><span class="delta muted">${int(rows.filter(r => r.q <= 0).length)} empty slots</span></div>
       </section>
       <section class="card"><div class="head"><h2>Daily sales, last 30 days</h2></div>${barChart(days30, [id])}</section>
       <section class="card"><div class="head"><h2>Stock by product</h2><span class="small muted">Sorted by days of stock left at the last 30 days' pace</span></div><div class="scroll"><table>
         <thead><tr><th>Product</th><th>Stock now</th><th>Slot capacity</th><th>Sold, 30 days</th><th>Days left</th></tr></thead>
-        <tbody>${rows.map(r => `<tr><td>${pLink(r.pid)}</td><td>${r.q === 0 ? '<span class="warn">0</span>' : int(r.q)}</td><td>${r.c || '<span class="muted">—</span>'}</td><td>${int(r.s30)}</td><td>${r.q === 0 ? '<span class="warn">empty</span>' : r.daysLeft == null ? '<span class="muted">no sales</span>' : (r.daysLeft < 7 ? '<span class="warn">' + Math.round(r.daysLeft) + '</span>' : Math.round(r.daysLeft))}</td></tr>`).join('')}</tbody>
+        <tbody>${rows.map(r => `<tr><td>${pLink(r.pid)}</td><td>${r.q <= 0 ? '<span class="warn">' + int(r.q) + '</span>' : int(r.q)}</td><td>${r.c || '<span class="muted">—</span>'}</td><td>${int(r.s30)}</td><td>${r.q <= 0 ? '<span class="warn">empty</span>' : r.daysLeft == null ? '<span class="muted">no sales</span>' : (r.daysLeft < 7 ? '<span class="warn">' + Math.round(r.daysLeft) + '</span>' : Math.round(r.daysLeft))}</td></tr>`).join('')}</tbody>
       </table></div></section>
       <p><a href="#/tx?from=${add(today, -6)}&to=${today}&m=${id}">See this machine's transactions ›</a></p>`;
   }
@@ -580,7 +633,7 @@ td.l,th.l{text-align:left}
     const q = new URLSearchParams(qs || '');
     const y = window.scrollY;
     if (!(opts && opts.keep)) window.scrollTo(0, 0);
-    const view = path === '/total' ? total : path === '/tx' ? () => tx(q) : path === '/restocks' ? () => restocks(q) : path === '/messages' ? () => messages(q) : path === '/stock' ? stockView : path.startsWith('/product/') ? () => product(decodeURIComponent(path.slice(9))) : path.startsWith('/machine/') ? () => machine(path.slice(9)) : home;
+    const view = path === '/total' ? total : path === '/tx' ? () => tx(q) : path === '/restocks' ? () => restocks(q) : path === '/messages' ? () => messages(q) : path === '/alerts' ? alertsView : path === '/stock' ? stockView : path.startsWith('/product/') ? () => product(decodeURIComponent(path.slice(9))) : path.startsWith('/machine/') ? () => machine(path.slice(9)) : home;
     const done = view();
     const rb = document.getElementById('refreshBtn'); if (rb) rb.onclick = () => refreshNow(true);
     if (opts && opts.keep) { if (done && done.then) done.then(() => window.scrollTo(0, y)); else window.scrollTo(0, y); }

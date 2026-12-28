@@ -15,7 +15,7 @@ export const localDate = (d = new Date()) => new Intl.DateTimeFormat("en-CA", { 
 const addDays = (ymd, n) => { const d = new Date(ymd + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
 const slimSale = (s) => ({
-  id: s.saleId, m: s.marketId, at: s.saleDtm || s.createdDtm, status: s.status, refund: !!s.isRefund,
+  id: s.saleId, m: s.marketId, at: s.saleDtm || s.createdDtm, made: s.createdDtm || null, status: s.status, refund: !!s.isRefund,
   gross: s.grossTotal ?? s.saleGrossTotal ?? null, net: s.total ?? s.saleTotal ?? null,
   paid: (s.saleTenders || []).reduce((a, t) => a + Number(t.amount || 0), 0),
   items: (s.saleItems || []).map((it) => ({ p: it.productId, n: it.productName, q: it.quantity, price: it.price, paid: it.itemFinalPrice, refund: !!it.isRefund })),
