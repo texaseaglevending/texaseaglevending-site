@@ -1,12 +1,11 @@
-// Machine-down alerts: reads sales, applies the rules in watch.mjs, and sends notifications to Brad's signed-up phones.
+// Machine-down alerts: reads sales, applies the rules in watch.mjs, and emails the TEV inbox.
+// Emails: one when all 4 machines go quiet, one when sales are back. Single machines are only flagged on the dashboard.
 // Read-only toward haha. Saved in the dashboard store under "watch/...".
-import webpush from "web-push";
 import { getToken, getAll, MACHINES } from "./haha.mjs";
 import { storeFor, localDate, TZ } from "./refresh.mjs";
 import { step, check, IDS, HOUR, LOOKBACK_DAYS } from "./watch.mjs";
 
-const K = { settings: "watch/settings", state: "watch/state", keys: "watch/keys", device: "watch/device/" };
-const FAILS_BEFORE_ALERT = 3;
+const K = { settings: "watch/settings", state: "watch/state" };
 const name = (id) => (MACHINES.find((m) => m.id === id) || {}).name || id;
 const when = (t) => new Date(t).toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" });
 const hrs = (h) => (h >= 48 ? (h / 24).toFixed(1) + " days" : (Math.round(h * 10) / 10) + " hours");
@@ -18,27 +17,17 @@ export const getSettings = async (store) => (await store.get(K.settings, { type:
 export const saveSettings = (store, s) => store.setJSON(K.settings, s);
 export const getState = async (store) => (await store.get(K.state, { type: "json" })) || structuredClone(FIRST);
 
-export async function getKeys(store) {
-  let k = await store.get(K.keys, { type: "json" });
-  if (!k) { k = webpush.generateVAPIDKeys(); await store.setJSON(K.keys, k); }
-  return k;
-}
-export async function devices(store) {
-  const keys = (await store.list({ prefix: K.device })).blobs.map((b) => b.key);
-  return (await Promise.all(keys.map(async (key) => ({ key, ...(await store.get(key, { type: "json" })) })))).filter((d) => d.sub);
-}
-export const saveDevice = (store, id, d) => store.setJSON(K.device + id, d);
-export const removeDevice = (store, id) => store.delete(K.device + id);
-
-// Sends to every signed-up phone. Returns how many accepted it. Phones that signed off are dropped.
-export async function notify(store, title, body, only) {
-  const [k, list] = await Promise.all([getKeys(store), devices(store)]);
-  const opts = { TTL: 24 * 3600, urgency: "high", vapidDetails: { subject: "mailto:texaseaglevending@gmail.com", publicKey: k.publicKey, privateKey: k.privateKey } };
-  const sent = await Promise.all(list.filter((d) => !only || d.key === K.device + only).map(async (d) => {
-    try { await webpush.sendNotification(d.sub, JSON.stringify({ title, body }), opts); return 1; }
-    catch (e) { if (e.statusCode === 404 || e.statusCode === 410) await store.delete(d.key); else console.log("push failed", e.statusCode || e.message); return 0; }
-  }));
-  return sent.reduce((a, b) => a + b, 0);
+// Emails the TEV inbox by filling in the site's own "machine-alert" Netlify form (it is in admin/index.html).
+// Netlify turns the submission into an email. Returns true when Netlify accepted it.
+export async function email(subject, message) {
+  try {
+    const res = await fetch((process.env.URL || "https://texaseaglevending.com") + "/admin/", {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ "form-name": "machine-alert", subject, message }).toString(),
+    });
+    if (!res.ok) console.log("alert email not accepted", res.status);
+    return res.ok;
+  } catch (e) { console.log("alert email failed", e.message); return false; }
 }
 
 // Paid-sale times per machine for the lookback window, from the saved days plus any fresh sales.
@@ -77,33 +66,28 @@ export async function runCheck(context, now = Date.now()) {
   let fresh;
   try { fresh = await getAll("/open/api/v1/sales", await getToken(), { start_time: localDate(new Date(now - 48 * HOUR)), end_time: localDate(new Date(now)) }, 10); }
   catch (e) {
-    // Can't read haha: never guess that machines are down, but say so if it lasts.
+    // Can't read haha: never guess that machines are down. The dashboard shows that the check isn't working.
     state.fails = (state.fails || 0) + 1;
-    if (state.fails >= FAILS_BEFORE_ALERT && !state.failSent) state.failSent = (await notify(store, "Machine check can't reach haha", "The last " + state.fails + " hourly checks failed, so a machine could be down without an alert. Look at sales in the haha app.")) > 0;
     await store.setJSON(K.state, state);
     return { ok: false, error: String(e.message || e) };
   }
-  if (state.failSent) await notify(store, "Machine check is working again", "Hourly checks are reading haha sales again.");
-  state.fails = 0; state.failSent = false; state.lastOk = now;
+  state.fails = 0; state.lastOk = now;
 
   const r = step(await loadTimes(store, now, fresh), now, ruleInputs(settings, state), state.open || {});
   for (const x of r.resumed) {
     const was = state.open[x.key];
     state.history = [...(state.history || []), { id: x.key + "-" + x.since, key: x.key, from: x.since, to: x.until, real: x.key === "all" }].slice(-40);
-    if (!was.sent) continue;
-    const gap = hrs((x.until - x.since) / HOUR);
-    if (x.key === "all") await notify(store, "Sales are back", "First sale " + when(x.until) + ", after " + gap + "." + (x.waiting.length ? " No sale yet from: " + x.waiting.map(name).join(", ") + "." : ""));
-    else await notify(store, name(x.key) + " is selling again", "First sale " + when(x.until) + ", after " + gap + ". If it was really down, mark it on the dashboard's Alerts page.");
+    if (x.key === "all" && was.sent) await email("TEV | Sales are back", "First sale: " + when(x.until) + ", after " + hrs((x.until - x.since) / HOUR) + " with no sales." + (x.waiting.length ? "\n\nNo sale yet from: " + x.waiting.map(name).join(", ") + ". Worth checking if they stay quiet." : ""));
   }
   state.open = r.open;
-  // Anything not yet delivered (just started, or a send that failed earlier) is tried on every run until a phone takes it.
-  for (const [key, o] of Object.entries(state.open)) {
-    if (o.sent) continue;
-    const total = (now - o.since) / HOUR, q = r.checks[key].quiet ?? total;
-    const since = "No paid sale since " + when(o.since) + " (" + hrs(q) + (total - q > 0.1 ? ", not counting closed hours or an earlier outage" : "") + ").";
-    o.sent = (key === "all"
-      ? await notify(store, "All 4 machines may be down", since + " Call the club to check the doors open. haha can show machines online when they don't work.")
-      : await notify(store, name(key) + " may be down", since + " Its longest normal gap is " + hrs(o.limit) + ".")) > 0;
+  // If an email is not accepted, it is tried again on the next hourly run.
+  const o = state.open.all;
+  if (o && !o.sent) {
+    const total = (now - o.since) / HOUR, q = r.checks.all.quiet ?? total;
+    o.sent = await email("TEV | MACHINES MAY BE DOWN | No sales for " + hrs(q),
+      "No paid sale on any of the 4 machines since " + when(o.since) + " (" + hrs(q) + (total - q > 0.1 ? ", not counting closed hours" : "") + ").\n\nLast sale by machine:\n"
+      + IDS.map((m) => "- " + name(m) + ": " + (r.checks[m].last ? when(r.checks[m].last) : "none in 35 days")).join("\n")
+      + "\n\nhaha can show machines online when they don't work, so ask the club to try the doors.");
   }
   await store.setJSON(K.state, state);
   return { ok: true, down: r.down.map((d) => d.key), resumed: r.resumed.map((d) => d.key), open: Object.keys(state.open) };
