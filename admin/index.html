@@ -468,13 +468,13 @@ td.l,th.l{text-align:left}
     const st = (snap.stock || {})[id] || {};
     const ord = [...(((snap.order || {})[id]) || [])];
     for (const pid of Object.keys(st)) if (!ord.includes(pid) && st[pid] > 0) ord.push(pid);
-    const tot = ord.reduce((a, pid) => a + (st[pid] || 0), 0);
+    const tot = ord.reduce((a, pid) => a + Math.max(0, st[pid] || 0), 0);
     return `<section class="card"><div class="head"><h2 style="margin:0">${mLink(id)}</h2><span class="small muted">${int(tot)} items</span></div>
-      <table class="stk"><thead><tr><th>Product</th><th>Qty</th></tr></thead><tbody>${ord.length ? ord.map(pid => { const q = st[pid] || 0; return `<tr class="${q ? '' : 'zero'}"><td title="${esc(pName(pid))}">${esc(shortName(pid))}</td><td>${int(q)}</td></tr>`; }).join('') : '<tr><td colspan="2" class="muted">No stock data yet</td></tr>'}</tbody></table></section>`;
+      <table class="stk"><thead><tr><th>Product</th><th>Qty</th></tr></thead><tbody>${ord.length ? ord.map(pid => { const q = st[pid] || 0; return `<tr class="${q > 0 ? '' : 'zero'}"><td title="${esc(pName(pid))}">${esc(shortName(pid))}</td><td>${int(q)}</td></tr>`; }).join('') : '<tr><td colspan="2" class="muted">No stock data yet</td></tr>'}</tbody></table></section>`;
   }
   function stockView() {
     app.innerHTML = header('') + `
-      <div class="muted small">haha's stock count as of ${esc(whenOf())}, in shelf order. Red = 0.</div>
+      <div class="muted small">haha's stock count as of ${esc(whenOf())}, in shelf order. Red = 0 or below. A negative count means haha recorded more sold than it had, often from mixing up products.</div>
       <section class="grid2">${stockCard('B101219')}${stockCard('B101231')}</section>
       <section class="grid2">${stockCard('B111755')}${stockCard('B111750')}</section>`;
   }
@@ -564,7 +564,7 @@ td.l,th.l{text-align:left}
       <section class="card"><div class="head"><h2>Sold per week, last 13 weeks</h2></div><svg viewBox="0 0 ${W} ${H}" width="100%" style="max-height:220px" role="img" aria-label="Units sold per week">${g}</svg></section>
       <section class="card"><div class="head"><h2>By machine</h2>${priceGap ? '<span class="tag warn">Price differs between machines</span>' : ''}</div><div class="scroll"><table>
         <thead><tr><th>Machine</th><th>Stock now</th><th>Slot capacity</th><th>Sold, 90 days</th><th>Sales, 90 days</th><th>Price at last sale</th><th>Last sale</th></tr></thead>
-        <tbody>${byMachine.map(x => `<tr><td>${mLink(x.m.id)}</td><td>${x.stock || (x.cap ? 0 : '<span class="muted">—</span>')}</td><td>${x.cap || '<span class="muted">—</span>'}</td><td>${int(x.u)}</td><td>${money(x.r)}</td><td>${x.lp ? money(x.lp.price) : '<span class="muted">—</span>'}</td><td>${x.lp ? esc(fmtTime(x.lp.at)) : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody>
+        <tbody>${byMachine.map(x => `<tr><td>${mLink(x.m.id)}</td><td>${x.stock > 0 ? x.stock : x.stock < 0 || x.cap ? `<span class="warn">${int(x.stock)}</span>` : '<span class="muted">—</span>'}</td><td>${x.cap || '<span class="muted">—</span>'}</td><td>${int(x.u)}</td><td>${money(x.r)}</td><td>${x.lp ? money(x.lp.price) : '<span class="muted">—</span>'}</td><td>${x.lp ? esc(fmtTime(x.lp.at)) : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody>
       </table></div></section>
       <p><a href="#/tx?from=${add(today, -89)}&to=${today}&p=${encodeURIComponent(id)}">See this product's transactions, last 90 days ›</a></p>`;
   }
@@ -578,19 +578,19 @@ td.l,th.l{text-align:left}
     const pids = [...new Set([...Object.keys(stock), ...Object.keys(cap)])];
     const rows = pids.map(pid => { const q = stock[pid] || 0, c = cap[pid] || 0, s30 = sold[pid] || 0; const perDay = s30 / 30; return { pid, q, c, s30, daysLeft: perDay > 0 ? q / perDay : null }; })
       .sort((a, b) => (a.daysLeft ?? 9999) - (b.daysLeft ?? 9999) || a.q - b.q);
-    const totStock = rows.reduce((a, r) => a + r.q, 0), totCap = rows.reduce((a, r) => a + r.c, 0);
+    const totStock = rows.reduce((a, r) => a + Math.max(0, r.q), 0), totCap = rows.reduce((a, r) => a + r.c, 0);
     const t30 = sumRange(add(today, -29), today, [id]);
     app.innerHTML = header('Machine') + `
       <h2 style="font-size:18px;margin:0">${esc(m.name)} <span class="muted small">${esc(id)}</span></h2>
       <section class="kpis">
         <div class="card kpi"><div class="lbl">Items in machine</div><div class="num">${int(totStock)}</div><span class="delta muted">${totCap ? 'of ' + int(totCap) + ' slot capacity set' : 'slot capacity not set'}</span></div>
         <div class="card kpi"><div class="lbl">Sales, 30 days</div><div class="num">${money(t30.r)}</div><span class="delta muted">${int(t30.o)} orders · ${int(t30.u)} items</span></div>
-        <div class="card kpi"><div class="lbl">Products in machine</div><div class="num">${int(rows.filter(r => r.q > 0).length)}</div><span class="delta muted">${int(rows.filter(r => r.q === 0).length)} empty slots</span></div>
+        <div class="card kpi"><div class="lbl">Products in machine</div><div class="num">${int(rows.filter(r => r.q > 0).length)}</div><span class="delta muted">${int(rows.filter(r => r.q <= 0).length)} empty slots</span></div>
       </section>
       <section class="card"><div class="head"><h2>Daily sales, last 30 days</h2></div>${barChart(days30, [id])}</section>
       <section class="card"><div class="head"><h2>Stock by product</h2><span class="small muted">Sorted by days of stock left at the last 30 days' pace</span></div><div class="scroll"><table>
         <thead><tr><th>Product</th><th>Stock now</th><th>Slot capacity</th><th>Sold, 30 days</th><th>Days left</th></tr></thead>
-        <tbody>${rows.map(r => `<tr><td>${pLink(r.pid)}</td><td>${r.q === 0 ? '<span class="warn">0</span>' : int(r.q)}</td><td>${r.c || '<span class="muted">—</span>'}</td><td>${int(r.s30)}</td><td>${r.q === 0 ? '<span class="warn">empty</span>' : r.daysLeft == null ? '<span class="muted">no sales</span>' : (r.daysLeft < 7 ? '<span class="warn">' + Math.round(r.daysLeft) + '</span>' : Math.round(r.daysLeft))}</td></tr>`).join('')}</tbody>
+        <tbody>${rows.map(r => `<tr><td>${pLink(r.pid)}</td><td>${r.q <= 0 ? '<span class="warn">' + int(r.q) + '</span>' : int(r.q)}</td><td>${r.c || '<span class="muted">—</span>'}</td><td>${int(r.s30)}</td><td>${r.q <= 0 ? '<span class="warn">empty</span>' : r.daysLeft == null ? '<span class="muted">no sales</span>' : (r.daysLeft < 7 ? '<span class="warn">' + Math.round(r.daysLeft) + '</span>' : Math.round(r.daysLeft))}</td></tr>`).join('')}</tbody>
       </table></div></section>
       <p><a href="#/tx?from=${add(today, -6)}&to=${today}&m=${id}">See this machine's transactions ›</a></p>`;
   }
